@@ -1,0 +1,14 @@
+# Rust / Cargo build artifacts
+/target
+Cargo.lock
+
+# Release binaries and packages
+/release-artifacts
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

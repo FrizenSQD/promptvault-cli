@@ -1,0 +1,19 @@
+[package]
+name = "promptvault-cli"
+version = "1.0.0"
+edition = "2021"
+authors = ["Timur Tugarin <frizin.sqd@mail.ru>"]
+description = "Zero-dependency cross-platform CLI for managing, versioning, diffing, and rendering AI prompts."
+license = "MIT"
+repository = "https://github.com/FrizenSQD/promptvault-cli"
+readme = "README.md"
+keywords = ["cli", "ai", "prompts", "versioning", "llm"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
