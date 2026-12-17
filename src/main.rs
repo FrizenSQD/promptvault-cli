@@ -189,6 +189,8 @@ fn cmd_init(vault_path: &PathBuf, args: &[String], palette: &Palette) -> Result<
         }
     }
 
+    let _lock = storage::acquire_vault_lock(vault_path).map_err(|e| e.to_string())?;
+
     if vault_path.exists() && !force {
         return Err(VaultError::VaultAlreadyExists(vault_path.clone()).to_string());
     }
@@ -306,6 +308,8 @@ fn cmd_add(vault_path: &PathBuf, args: &[String], palette: &Palette) -> Result<(
     // Validate template syntax before persisting so broken placeholders are caught early.
     let discovered_vars = template::extract_variables(&resolved_body)
         .map_err(|e| format!("invalid template syntax in prompt body: {}", e))?;
+
+    let _lock = storage::acquire_vault_lock(vault_path).map_err(|e| e.to_string())?;
 
     let mut vault = if vault_path.exists() {
         Vault::load(vault_path).map_err(|e| e.to_string())?
@@ -833,6 +837,7 @@ fn cmd_delete(vault_path: &PathBuf, args: &[String], palette: &Palette) -> Resul
         return Err("Usage: promptvault-cli delete <slug>".to_string());
     }
     let slug = &args[0];
+    let _lock = storage::acquire_vault_lock(vault_path).map_err(|e| e.to_string())?;
     let mut vault = Vault::load(vault_path).map_err(|e| e.to_string())?;
     let removed = vault.delete_prompt(slug).map_err(|e| e.to_string())?;
     vault.save(vault_path).map_err(|e| e.to_string())?;

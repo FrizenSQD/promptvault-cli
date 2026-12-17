@@ -4,9 +4,11 @@
 use std::collections::BTreeSet;
 use std::env;
 use std::fmt;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::json::{self, JsonValue};
 use crate::template;
@@ -15,6 +17,80 @@ use crate::tokens;
 pub const VAULT_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_MODEL: &str = "gpt-5";
 pub const ENV_VAULT_PATH: &str = "PROMPTVAULT_PATH";
+const STALE_LOCK_AGE: Duration = Duration::from_secs(30);
+const LOCK_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// RAII inter-process lock file guard (`<vault>.lock`) removed automatically on drop.
+#[derive(Debug)]
+pub struct VaultLock {
+    path: PathBuf,
+}
+
+impl Drop for VaultLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Acquires an exclusive inter-process lock file next to `vault_path` using atomic
+/// `create_new(true)` with exponential backoff and stale-lock (>30s) cleanup.
+pub fn acquire_vault_lock(vault_path: &Path) -> Result<VaultLock, VaultError> {
+    if let Some(parent) = vault_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|source| VaultError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+    }
+
+    let file_name = vault_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "vault.json".to_string());
+    let lock_path = vault_path.with_file_name(format!("{}.lock", file_name));
+
+    let start = Instant::now();
+    let mut backoff = Duration::from_millis(5);
+
+    loop {
+        match OpenOptions::new().write(true).create_new(true).open(&lock_path) {
+            Ok(mut file) => {
+                let _ = writeln!(file, "pid={}", std::process::id());
+                return Ok(VaultLock { path: lock_path });
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if let Ok(meta) = fs::metadata(&lock_path) {
+                    if let Ok(modified) = meta.modified() {
+                        if let Ok(age) = SystemTime::now().duration_since(modified) {
+                            if age > STALE_LOCK_AGE {
+                                let _ = fs::remove_file(&lock_path);
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if start.elapsed() >= LOCK_ACQUIRE_TIMEOUT {
+                    return Err(VaultError::Io {
+                        path: lock_path,
+                        source: io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "timed out waiting for vault lock",
+                        ),
+                    });
+                }
+                thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_millis(100));
+            }
+            Err(source) => {
+                return Err(VaultError::Io {
+                    path: lock_path,
+                    source,
+                });
+            }
+        }
+    }
+}
 
 /// A single immutable versioned revision of a prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
